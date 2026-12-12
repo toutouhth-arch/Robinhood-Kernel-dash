@@ -49,7 +49,7 @@ on:
       gki_ref_aosp:
         description: "AOSP ROMs kernel base (Evolution X ...): tag/ref, sha:<commit> or sublevel:<n>"
         required: true
-        default: "sublevel:163"
+        default: "sha:fd52a8783dbd"
         type: string
       release_tag:
         description: "Publish a GitHub Release with this tag (e.g. v1.2). Empty = no release"
@@ -123,9 +123,16 @@ jobs:
               # Find the release tag whose commit matches the stock kernel sha
               TAG=$(git ls-remote --tags "$COMMON_URL" 'android15-6.6-*' \
                 | awk -v s="$SHA" 'index($1,s)==1 {sub(/\^\{\}$/,"",$2); print $2}' | tail -n1)
-              [ -n "$TAG" ] || { echo "No android15-6.6 tag found for commit $SHA"; exit 1; }
-              echo "Stock commit $SHA -> $TAG"
-              REF="$TAG"
+              if [ -n "$TAG" ]; then
+                echo "Commit $SHA -> $TAG"
+                REF="$TAG"
+              else
+                # Not a release tag: look for it on the LTS branch
+                git fetch -q --depth=6000 "$COMMON_URL" android15-6.6-lts
+                REF=$(git rev-list FETCH_HEAD | grep -m1 "^$SHA" || true)
+                [ -n "$REF" ] || { echo "Commit $SHA not found in tags or android15-6.6-lts"; exit 1; }
+                echo "Commit $SHA -> android15-6.6-lts $REF"
+              fi
               ;;
             sublevel:*)
               WANT="${REF#sublevel:}"
@@ -139,13 +146,29 @@ jobs:
                 if [ "$SUB" = "$WANT" ]; then TAG="refs/tags/$t"; break; fi
                 if [ -n "$SUB" ] && [ "$SUB" -lt "$WANT" ]; then break; fi
               done
-              [ -n "$TAG" ] || { echo "No android15-6.6 tag found with SUBLEVEL $WANT"; exit 1; }
-              echo "6.6.$WANT -> $TAG"
-              REF="$TAG"
+              if [ -n "$TAG" ]; then
+                echo "6.6.$WANT -> $TAG"
+                REF="$TAG"
+              else
+                # Not released as a tag yet: newest android15-6.6-lts commit with that SUBLEVEL
+                git fetch -q --depth=6000 "$COMMON_URL" android15-6.6-lts
+                REF=""
+                for c in $(git rev-list FETCH_HEAD -- Makefile); do
+                  SUB=$(git show "$c:Makefile" | sed -n 's/^SUBLEVEL = //p')
+                  if [ "$SUB" = "$WANT" ]; then REF=$c; break; fi
+                  if [ "$SUB" -lt "$WANT" ]; then break; fi
+                done
+                [ -n "$REF" ] || { echo "No android15-6.6 tag or LTS commit with SUBLEVEL $WANT"; exit 1; }
+                echo "6.6.$WANT -> android15-6.6-lts $REF"
+              fi
               ;;
             esac
-            git fetch --depth=1 "$COMMON_URL" "$REF"
-            git checkout -q FETCH_HEAD
+            if echo "$REF" | grep -qE '^[0-9a-f]{40}$'; then
+              git checkout -q "$REF"
+            else
+              git fetch --depth=1 "$COMMON_URL" "$REF"
+              git checkout -q FETCH_HEAD
+            fi
           fi
           git log -1 --oneline
           grep -m3 -E '^(VERSION|PATCHLEVEL|SUBLEVEL)' Makefile
