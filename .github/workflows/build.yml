@@ -41,18 +41,18 @@ on:
         required: true
         default: true
         type: boolean
-      gki_ref_hyperos:
-        description: "HyperOS kernel base: tag/ref, sha:<commit> or sublevel:<n> (default = HyperOS 3 stock 6.6.118)"
-        required: true
+      gki_ref:
+        description: "GKI release for common: a tag/ref, or sha:<commit> (default = stock 6.6.118 commit). Empty = latest android15-6.6-lts"
+        required: false
         default: "sha:0908354dac1b"
-        type: string
-      gki_ref_aosp:
-        description: "AOSP ROMs kernel base (Evolution X ...): tag/ref, sha:<commit> or sublevel:<n>"
-        required: true
-        default: "sublevel:163"
         type: string
       release_tag:
         description: "Publish a GitHub Release with this tag (e.g. v1.2). Empty = no release"
+        required: false
+        default: ""
+        type: string
+      image_run_id:
+        description: "Repack only: run ID of an earlier build to reuse its Image (empty = full build)"
         required: false
         default: ""
         type: string
@@ -63,17 +63,8 @@ env:
 
 jobs:
   build:
-    name: Build (${{ matrix.variant }})
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: hyperos
-            ref: ${{ inputs.gki_ref_hyperos }}
-          - variant: aosp
-            ref: ${{ inputs.gki_ref_aosp }}
     permissions:
       contents: write
       actions: read
@@ -84,6 +75,7 @@ jobs:
           path: robinhood
 
       - name: Free disk space
+        if: ${{ inputs.image_run_id == '' }}
         uses: jlumbroso/free-disk-space@main
         with:
           tool-cache: true
@@ -95,6 +87,7 @@ jobs:
           swap-storage: false
 
       - name: Install dependencies
+        if: ${{ inputs.image_run_id == '' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y git python3 python-is-python3 curl zip unzip bc bison flex \
@@ -107,12 +100,13 @@ jobs:
           git config --global user.email "ci@robinhood.local"
 
       - name: Sync GKI source (${{ env.GKI_BRANCH }})
+        if: ${{ inputs.image_run_id == '' }}
         run: |
           mkdir -p ~/kernel && cd ~/kernel
           repo init -u "$GKI_MANIFEST" -b "$GKI_BRANCH" --depth=1
           repo sync -c -j$(nproc) --no-tags --no-clone-bundle --optimized-fetch
           cd common
-          REF="${{ matrix.ref }}"
+          REF="${{ inputs.gki_ref }}"
           if [ -n "$REF" ]; then
             # Build on the same GKI release as the stock kernel, so MediaTek/Xiaomi
             # vendor modules see the same kernel internals they were built against.
@@ -123,59 +117,20 @@ jobs:
               # Find the release tag whose commit matches the stock kernel sha
               TAG=$(git ls-remote --tags "$COMMON_URL" 'android15-6.6-*' \
                 | awk -v s="$SHA" 'index($1,s)==1 {sub(/\^\{\}$/,"",$2); print $2}' | tail -n1)
-              if [ -n "$TAG" ]; then
-                echo "Commit $SHA -> $TAG"
-                REF="$TAG"
-              else
-                # Not a release tag: look for it on the LTS branch
-                git fetch -q --depth=6000 "$COMMON_URL" android15-6.6-lts
-                REF=$(git rev-list FETCH_HEAD | grep -m1 "^$SHA" || true)
-                [ -n "$REF" ] || { echo "Commit $SHA not found in tags or android15-6.6-lts"; exit 1; }
-                echo "Commit $SHA -> android15-6.6-lts $REF"
-              fi
-              ;;
-            sublevel:*)
-              WANT="${REF#sublevel:}"
-              # Newest android15-6.6 release tag whose Makefile has SUBLEVEL = $WANT
-              TAG=""
-              for t in $(git ls-remote --tags --refs "$COMMON_URL" 'android15-6.6-20*' \
-                  | awk '{print $2}' | sed 's|refs/tags/||' | sort -r); do
-                SUB=$(curl -fsSL "$COMMON_URL/+/refs/tags/$t/Makefile?format=TEXT" | base64 -d \
-                  | sed -n 's/^SUBLEVEL = //p')
-                echo "$t -> 6.6.$SUB"
-                if [ "$SUB" = "$WANT" ]; then TAG="refs/tags/$t"; break; fi
-                if [ -n "$SUB" ] && [ "$SUB" -lt "$WANT" ]; then break; fi
-              done
-              if [ -n "$TAG" ]; then
-                echo "6.6.$WANT -> $TAG"
-                REF="$TAG"
-              else
-                # Not released as a tag yet: newest android15-6.6-lts commit with that SUBLEVEL
-                git fetch -q --depth=6000 "$COMMON_URL" android15-6.6-lts
-                REF=""
-                for c in $(git rev-list FETCH_HEAD -- Makefile); do
-                  SUB=$(git show "$c:Makefile" | sed -n 's/^SUBLEVEL = //p')
-                  if [ "$SUB" = "$WANT" ]; then REF=$c; break; fi
-                  if [ "$SUB" -lt "$WANT" ]; then break; fi
-                done
-                [ -n "$REF" ] || { echo "No android15-6.6 tag or LTS commit with SUBLEVEL $WANT"; exit 1; }
-                echo "6.6.$WANT -> android15-6.6-lts $REF"
-              fi
+              [ -n "$TAG" ] || { echo "No android15-6.6 tag found for commit $SHA"; exit 1; }
+              echo "Stock commit $SHA -> $TAG"
+              REF="$TAG"
               ;;
             esac
-            if echo "$REF" | grep -qE '^[0-9a-f]{40}$'; then
-              git checkout -q "$REF"
-            else
-              git fetch --depth=1 "$COMMON_URL" "$REF"
-              git checkout -q FETCH_HEAD
-            fi
+            git fetch --depth=1 "$COMMON_URL" "$REF"
+            git checkout -q FETCH_HEAD
           fi
           git log -1 --oneline
           grep -m3 -E '^(VERSION|PATCHLEVEL|SUBLEVEL)' Makefile
           df -h ~
 
       - name: Add KernelSU-Next
-        if: ${{ inputs.root == 'kernelsu-next' }}
+        if: ${{ inputs.image_run_id == '' && inputs.root == 'kernelsu-next' }}
         run: |
           cd ~/kernel
           curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/dev/kernel/setup.sh" | bash -
@@ -197,7 +152,7 @@ jobs:
           echo "CONFIG_KSU=y" >> common/arch/arm64/configs/gki_defconfig
 
       - name: Add Baseband-guard
-        if: ${{ inputs.baseband_guard }}
+        if: ${{ inputs.image_run_id == '' && inputs.baseband_guard }}
         run: |
           cd ~/kernel
           curl -LSs https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
@@ -214,7 +169,7 @@ jobs:
           echo "CONFIG_BBG=y" >> common/arch/arm64/configs/gki_defconfig
 
       - name: Add ADIOS I/O scheduler
-        if: ${{ inputs.adios }}
+        if: ${{ inputs.image_run_id == '' && inputs.adios }}
         run: |
           set -euo pipefail
           ADIOS_COMMIT=8e7feddde8a3bc5206f6592eaa16908be59bed68
@@ -266,6 +221,7 @@ jobs:
           printf 'CONFIG_MQ_IOSCHED_ADIOS=y\nCONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y\n' >> ~/kernel/common/arch/arm64/configs/gki_defconfig
 
       - name: Apply Robinhood changes
+        if: ${{ inputs.image_run_id == '' }}
         run: |
           OPLUS=n
           [ "${{ inputs.oplus_compat }}" = "true" ] && OPLUS=y
@@ -278,6 +234,7 @@ jobs:
           cd ~/kernel/common && git add -A && git commit -qm "Robinhood Kernel" || true
 
       - name: Build (Kleaf)
+        if: ${{ inputs.image_run_id == '' }}
         run: |
           cd ~/kernel
           tools/bazel run --config=fast --config=stamp --lto=thin \
@@ -293,37 +250,25 @@ jobs:
           strings dist/Image | grep -q 'KernelSU' && echo "KernelSU-Next: built in" || echo "KernelSU-Next: not found"
           df -h ~
 
-      - name: Save Image
-        run: |
-          SUB=$(sed -n 's/^SUBLEVEL = //p' ~/kernel/common/Makefile)
-          mkdir -p ~/img
-          cp ~/kernel/dist/Image ~/img/Image-6.6.$SUB
-          ls -la ~/img
-
-      - name: Upload Image
-        uses: actions/upload-artifact@v4
-        with:
-          name: Image-${{ matrix.variant }}
-          path: ~/img/*
-
-  package:
-    name: Package
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout Robinhood
-        uses: actions/checkout@v4
-        with:
-          path: robinhood
-
-      - name: Get Images
+      - name: "Repack only: get Image from run ${{ inputs.image_run_id }}"
+        if: ${{ inputs.image_run_id != '' }}
         uses: actions/download-artifact@v4
         with:
-          pattern: Image-*
+          run-id: ${{ inputs.image_run_id }}
+          github-token: ${{ github.token }}
+          pattern: Robinhood-dash-*
           merge-multiple: true
-          path: ${{ runner.temp }}/img
+          path: ${{ runner.temp }}/prev
+
+      - name: "Repack only: prepare"
+        if: ${{ inputs.image_run_id != '' }}
+        run: |
+          ls -la "$RUNNER_TEMP/prev"
+          test -f "$RUNNER_TEMP/prev/Image"
+          mkdir -p ~/kernel/dist ~/upload
+          cp "$RUNNER_TEMP/prev/Image" ~/kernel/dist/Image
+          echo "=== Reused kernel ==="
+          strings ~/kernel/dist/Image | grep -m1 'Linux version'
 
       - name: Package AnyKernel3
         run: |
@@ -358,12 +303,13 @@ jobs:
             file ak3/tools/$t
             file ak3/tools/$t | grep -q 'ARM aarch64' || { echo "ERROR: $t is not arm64"; exit 1; }
           done
-          ls -la "$RUNNER_TEMP/img"
-          cp "$RUNNER_TEMP"/img/Image-6.6.* ak3/
-          ls ak3/Image-6.6.* | grep -q . || { echo "no Images"; exit 1; }
+          SUB=$(strings kernel/dist/Image | grep -m1 -o 'Linux version 6\.6\.[0-9]*' | sed 's/.*6\.6\.//')
+          [ -n "$SUB" ] || { echo "kernel version not found"; exit 1; }
+          cp kernel/dist/Image "ak3/Image-6.6.$SUB"
           ZIP="Robinhood${NAME#-Robinhood}-dash-${{ inputs.root }}-$(date +%Y%m%d).zip"
           (cd ak3 && zip -r9 "../$ZIP" . -x '*.placeholder')
           mkdir -p ~/upload && mv "$ZIP" ~/upload/
+          cp kernel/dist/Image ~/upload/
           (cd ~/upload && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Upload
