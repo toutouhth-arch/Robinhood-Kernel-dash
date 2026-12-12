@@ -26,7 +26,7 @@ By **@dv_Achraf** (Telegram).
 Bypass charging module for KernelSU / Magisk:
 
 - Manual on/off
-- Auto in games
+- Auto in games (games are detected automatically)
 - Charge limit (default 80%)
 - Low battery guard
 - WebUI in KernelSU Manager
@@ -35,9 +35,10 @@ Bypass charging module for KernelSU / Magisk:
 
 Performance mode module for KernelSU / Magisk:
 
-- Off / Auto in games / On
+- Off / Auto in games / On (games are detected automatically)
 - Adjustable CPU minimum speed (the maximum is not changed)
 - Heat guard
+- One game list shared with Robinhood Control
 - WebUI in KernelSU Manager
 
 ## Download

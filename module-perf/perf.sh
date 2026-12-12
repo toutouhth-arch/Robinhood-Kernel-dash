@@ -43,9 +43,29 @@ foreground_pkg() {
 		| grep -m 1 -E 'topResumedActivity|mResumedActivity' \
 		| sed -n 's/.* \([a-zA-Z0-9_.]*\)\/.*/\1/p'
 }
+# Game list shared by Robinhood Control and Robinhood Performance
+SHARED_GAMES=${RH_SHARED_GAMES:-/data/adb/robinhood_games}
+GAME_CACHE=${RH_GAME_CACHE:-/data/adb/robinhood_gamecache}
+games_get() {
+	if [ ! -s "$SHARED_GAMES" ]; then
+		g=$(conf_get games); [ -n "$g" ] || g=$DEFAULT_GAMES
+		echo "$g" > "$SHARED_GAMES"
+	fi
+	head -n 1 "$SHARED_GAMES"
+}
+games_set() { echo "$1" > "$SHARED_GAMES.tmp" && mv "$SHARED_GAMES.tmp" "$SHARED_GAMES"; }
+# Apps that Android marks as games (android:appCategory="game")
+is_game_app() {
+	c=$(grep "^$1=" "$GAME_CACHE" 2>/dev/null | tail -n 1 | cut -d= -f2)
+	if [ -z "$c" ]; then
+		if cmd game list-modes "$1" 2>/dev/null | grep -q 'current mode'; then c=1; else c=0; fi
+		echo "$1=$c" >> "$GAME_CACHE"
+	fi
+	[ "$c" = "1" ]
+}
 in_games() {
-	case ",$(conf_get games)," in *",$1,"*) return 0;; esac
-	return 1
+	case ",$(games_get)," in *",$1,"*) return 0;; esac
+	is_game_app "$1"
 }
 screen_on() {
 	[ -n "$RP_FG" ] && return 0
@@ -142,7 +162,7 @@ status)
 	echo "mode=$(conf_get mode)"
 	echo "level=$(conf_get level)"
 	echo "max_temp=$(conf_get max_temp)"
-	echo "games=$(conf_get games)"
+	echo "games=$(games_get)"
 	echo "active=$([ -f "$ACTIVE" ] && echo 1 || echo 0)"
 	echo "hot=$([ -f "$HOT" ] && echo 1 || echo 0)"
 	echo "temp=$(read_int "$BAT/temp")"
@@ -163,7 +183,7 @@ set)
 	games) case "$3" in *[!a-zA-Z0-9_.,]*) exit 1;; esac ;;
 	*) exit 1 ;;
 	esac
-	conf_set "$2" "$3"
+	if [ "$2" = "games" ]; then games_set "$3"; else conf_set "$2" "$3"; fi
 	# new level: apply it right away if boost is on
 	[ "$2" = "level" ] && [ -f "$ACTIVE" ] && { restore; }
 	tick ;;
