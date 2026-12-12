@@ -43,6 +43,20 @@ foreground_pkg() {
 		| grep -m 1 -E 'topResumedActivity|mResumedActivity' \
 		| sed -n 's/.* \([a-zA-Z0-9_.]*\)\/.*/\1/p'
 }
+# every app on screen (floating windows and split screen too), focused app first
+visible_pkgs() {
+	if [ -n "$RP_FG" ]; then echo "$RP_FG" | tr ',' '\n'; return; fi
+	dumpsys activity activities 2>/dev/null \
+		| grep -E 'topResumedActivity|ResumedActivity' \
+		| sed -n 's/.* \([a-zA-Z0-9_.]*\)\/.*/\1/p'
+}
+# first app on screen that is a game
+visible_game() {
+	for p in $(visible_pkgs); do
+		in_games "$p" && { echo "$p"; return 0; }
+	done
+	return 1
+}
 # Game list shared by Robinhood Control and Robinhood Performance
 SHARED_GAMES=${RH_SHARED_GAMES:-/data/adb/robinhood_games}
 GAME_CACHE=${RH_GAME_CACHE:-/data/adb/robinhood_gamecache}
@@ -58,7 +72,12 @@ games_set() { echo "$1" > "$SHARED_GAMES.tmp" && mv "$SHARED_GAMES.tmp" "$SHARED
 is_game_app() {
 	c=$(grep "^$1=" "$GAME_CACHE" 2>/dev/null | tail -n 1 | cut -d= -f2)
 	if [ -z "$c" ]; then
-		if cmd game list-modes "$1" 2>/dev/null | grep -q 'current mode'; then c=1; else c=0; fi
+		out=$(timeout 3 cmd game list-modes "$1" 2>&1)
+		case "$out" in
+		*"current mode"*)     c=1 ;;
+		*"not of game type"*) c=0 ;;
+		*) return 1 ;;   # no clear answer: ask again next time
+		esac
 		echo "$1=$c" >> "$GAME_CACHE"
 	fi
 	[ "$c" = "1" ]
@@ -144,8 +163,7 @@ tick() {
 	on) screen_on && want=1 ;;
 	auto)
 		if screen_on; then
-			fg=$(foreground_pkg)
-			[ -n "$fg" ] && in_games "$fg" && want=1
+			visible_game >/dev/null && want=1
 		fi
 		;;
 	esac
