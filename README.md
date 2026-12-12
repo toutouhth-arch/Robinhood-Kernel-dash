@@ -7,20 +7,20 @@ By **@dv_Achraf** (Telegram).
 | | |
 |---|---|
 | Version | **v1.0** |
-| Linux | **6.6.118** |
+| Linux | **6.6.118** (HyperOS) / **6.6.163** (AOSP) |
 | Root | KernelSU-Next |
-| ROM | HyperOS 3 (Android 16) |
+| ROM | HyperOS 3, AOSP ROMs (Evolution X) |
 
 ## Features
 
-- Based on the stock HyperOS kernel (6.6.118)
+- One zip for HyperOS and AOSP ROMs: the right kernel is picked automatically
 - ColorOS ports support
 - Power profile: less heat, better battery
 - ADIOS I/O scheduler
 - Baseband-guard: protects critical partitions from root apps
 - KernelSU-Next built in
 - Flash with Kernel Flasher or recovery
-- Kernel name: `6.6.118-Robinhood-v1.0`
+- Kernel name: `6.6.118-Robinhood-v1.0` / `6.6.163-Robinhood-v1.0`
 
 ## Download
 
