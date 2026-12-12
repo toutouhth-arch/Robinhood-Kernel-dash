@@ -18,9 +18,28 @@ By **@dv_Achraf** (Telegram).
 - Power profile: less heat, better battery
 - ADIOS I/O scheduler
 - Baseband-guard: protects critical partitions from root apps
-- KernelSU-Next built in
+- KernelSU-Next built in, with SuSFS support
 - Flash with Kernel Flasher or recovery
 - Kernel name: `6.6.118-Robinhood-v1.0`
+
+## Robinhood Control
+
+Bypass charging module for KernelSU / Magisk:
+
+- Manual on/off
+- Auto in games
+- Charge limit (default 80%)
+- Low battery guard
+- WebUI in KernelSU Manager
+
+## Robinhood Performance
+
+Performance mode module for KernelSU / Magisk:
+
+- Off / Auto in games / On
+- Adjustable CPU minimum speed (the maximum is not changed)
+- Heat guard
+- WebUI in KernelSU Manager
 
 ## Download
 
